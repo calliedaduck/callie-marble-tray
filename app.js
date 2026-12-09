@@ -5,11 +5,14 @@
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
 
+  const STORAGE_KEY = 'callie-marble-tray:v1';
   const LOGICAL_WIDTH = 720;
   const LOGICAL_HEIGHT = 480;
   const TRAY_PADDING = 30;
   const MARBLE_RADIUS = 18;
   const GRID_STEP = 48;
+
+  const MARBLE_ORDER = ['seaglass', 'amber', 'cobalt', 'milk', 'moss', 'smoke'];
 
   const MARBLE_TYPES = {
     seaglass: {
@@ -88,7 +91,8 @@
   const azimuthValueEl = document.getElementById('azimuth-value');
   const elevationValueEl = document.getElementById('elevation-value');
   const swatchButtons = Array.from(document.querySelectorAll('.swatch[data-marble]'));
-  const modeButtons = Array.from(document.querySelectorAll('.mode-toggle button, [data-mode]'));
+  const modeButtons = Array.from(document.querySelectorAll('[data-mode]'));
+  const clearButton = document.getElementById('clear-tray');
 
   function setupCanvasResolution() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -108,98 +112,125 @@
     };
   }
 
-  function snapToGrid(x, y) {
-    const originX = (LOGICAL_WIDTH % GRID_STEP) / 2 + GRID_STEP / 2;
-    const originY = (LOGICAL_HEIGHT % GRID_STEP) / 2 + GRID_STEP / 2;
-    const gx = Math.round((x - originX) / GRID_STEP) * GRID_STEP + originX;
-    const gy = Math.round((y - originY) / GRID_STEP) * GRID_STEP + originY;
-    return clampToTray(gx, gy);
-  }
-
-  function resolveCollisions(x, y, ignoreIndex = -1) {
-    let pos = clampToTray(x, y);
-    const minDist = MARBLE_RADIUS * 2 + 1.5;
-
-    for (let pass = 0; pass < 4; pass++) {
-      for (let i = 0; i < state.marbles.length; i++) {
-        if (i === ignoreIndex) continue;
-        const other = state.marbles[i];
-        let dx = pos.x - other.x;
-        let dy = pos.y - other.y;
-        let dist = Math.hypot(dx, dy);
-        if (dist < minDist) {
-          if (dist < 0.001) {
-            dx = 1;
-            dy = 0;
-            dist = 1;
-          }
-          const push = minDist - dist;
-          pos.x += (dx / dist) * push;
-          pos.y += (dy / dist) * push;
-          pos = clampToTray(pos.x, pos.y);
-        }
-      }
+  function snapPosition(x, y) {
+    if (state.placementMode !== 'grid') {
+      return clampToTray(x, y);
     }
-    return pos;
+    const startX = TRAY_PADDING + GRID_STEP / 2;
+    const startY = TRAY_PADDING + GRID_STEP / 2;
+    const snappedX = Math.round((x - startX) / GRID_STEP) * GRID_STEP + startX;
+    const snappedY = Math.round((y - startY) / GRID_STEP) * GRID_STEP + startY;
+    return clampToTray(snappedX, snappedY);
   }
 
-  function getCanvasPoint(evt) {
-    const rect = canvas.getBoundingClientRect();
-    const scaleX = LOGICAL_WIDTH / rect.width;
-    const scaleY = LOGICAL_HEIGHT / rect.height;
-    return {
-      x: (evt.clientX - rect.left) * scaleX,
-      y: (evt.clientY - rect.top) * scaleY
-    };
-  }
-
-  function findMarbleAt(x, y) {
-    for (let i = state.marbles.length - 1; i >= 0; i--) {
-      const m = state.marbles[i];
-      if (Math.hypot(x - m.x, y - m.y) <= MARBLE_RADIUS + 2) {
-        return i;
-      }
+  function saveState() {
+    try {
+      const payload = {
+        marbles: state.marbles.map((m) => ({
+          x: Math.round(m.x * 10) / 10,
+          y: Math.round(m.y * 10) / 10,
+          type: m.type
+        })),
+        selectedType: state.selectedType,
+        placementMode: state.placementMode,
+        azimuth: state.azimuth,
+        elevation: state.elevation
+      };
+      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch (_) {
+      // Ignore storage quota or privacy-mode errors
     }
-    return -1;
+  }
+
+  function loadState() {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) {
+        state.marbles = [
+          { x: 240, y: 210, type: 'seaglass' },
+          { x: 336, y: 258, type: 'amber' },
+          { x: 420, y: 196, type: 'cobalt' }
+        ];
+        return;
+      }
+      const parsed = JSON.parse(raw);
+      if (parsed && Array.isArray(parsed.marbles)) {
+        state.marbles = parsed.marbles
+          .filter((m) => m && typeof m.x === 'number' && typeof m.y === 'number' && MARBLE_TYPES[m.type])
+          .map((m) => {
+            const pos = clampToTray(m.x, m.y);
+            return { x: pos.x, y: pos.y, type: m.type };
+          });
+      }
+      if (parsed && MARBLE_TYPES[parsed.selectedType]) {
+        state.selectedType = parsed.selectedType;
+      }
+      if (parsed && (parsed.placementMode === 'freeform' || parsed.placementMode === 'grid')) {
+        state.placementMode = parsed.placementMode;
+      }
+      if (parsed && typeof parsed.azimuth === 'number' && !Number.isNaN(parsed.azimuth)) {
+        state.azimuth = ((Math.round(parsed.azimuth) % 360) + 360) % 360;
+      }
+      if (parsed && typeof parsed.elevation === 'number' && !Number.isNaN(parsed.elevation)) {
+        state.elevation = Math.max(10, Math.min(80, Math.round(parsed.elevation)));
+      }
+    } catch (_) {
+      // Fallback to default state
+    }
+  }
+
+  function updateUI() {
+    const count = state.marbles.length;
+    if (marbleCountEl) {
+      marbleCountEl.textContent = `${count} ${count === 1 ? 'marble' : 'marbles'}`;
+    }
+    if (lightReadoutEl) {
+      lightReadoutEl.textContent = `${state.azimuth}\u00B0 \u00B7 ${state.elevation}\u00B0`;
+    }
+    if (azimuthInput) azimuthInput.value = String(state.azimuth);
+    if (elevationInput) elevationInput.value = String(state.elevation);
+    if (azimuthValueEl) azimuthValueEl.textContent = `${state.azimuth}\u00B0`;
+    if (elevationValueEl) elevationValueEl.textContent = `${state.elevation}\u00B0`;
+
+    swatchButtons.forEach((btn) => {
+      const active = btn.dataset.marble === state.selectedType;
+      btn.classList.toggle('is-selected', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+
+    modeButtons.forEach((btn) => {
+      const active = btn.dataset.mode === state.placementMode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
   }
 
   function getLightVector() {
     const azRad = (state.azimuth * Math.PI) / 180;
     const elRad = (state.elevation * Math.PI) / 180;
-    const shadowLength = MARBLE_RADIUS / Math.tan(elRad);
-    // Light comes FROM azimuth; shadow & caustic project opposite
-    const dirX = -Math.cos(azRad);
-    const dirY = -Math.sin(azRad);
-    return {
-      azRad,
-      elRad,
-      dirX,
-      dirY,
-      shadowLength
-    };
+    const dx = -Math.cos(azRad);
+    const dy = -Math.sin(azRad);
+    const lengthScale = 1 / Math.tan(elRad);
+    return { dx, dy, lengthScale, azRad, elRad };
   }
 
   function drawTrayBackground() {
-    ctx.fillStyle = '#e5dccb';
+    ctx.clearRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+
+    const bgGrad = ctx.createLinearGradient(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
+    bgGrad.addColorStop(0, '#ebe3d3');
+    bgGrad.addColorStop(1, '#dfd4c0');
+    ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, LOGICAL_WIDTH, LOGICAL_HEIGHT);
 
-    // Subtle felt/linen paper grain lines
-    ctx.strokeStyle = 'rgba(130, 112, 88, 0.045)';
+    ctx.strokeStyle = 'rgba(116, 85, 50, 0.14)';
     ctx.lineWidth = 1;
-    for (let x = 24; x < LOGICAL_WIDTH; x += 36) {
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, LOGICAL_HEIGHT);
-      ctx.stroke();
-    }
+    ctx.strokeRect(TRAY_PADDING - 8, TRAY_PADDING - 8, LOGICAL_WIDTH - (TRAY_PADDING - 8) * 2, LOGICAL_HEIGHT - (TRAY_PADDING - 8) * 2);
 
     if (state.placementMode === 'grid') {
-      const originX = (LOGICAL_WIDTH % GRID_STEP) / 2 + GRID_STEP / 2;
-      const originY = (LOGICAL_HEIGHT % GRID_STEP) / 2 + GRID_STEP / 2;
-      ctx.fillStyle = 'rgba(110, 92, 68, 0.2)';
-      for (let gx = originX; gx <= LOGICAL_WIDTH - TRAY_PADDING; gx += GRID_STEP) {
-        for (let gy = originY; gy <= LOGICAL_HEIGHT - TRAY_PADDING; gy += GRID_STEP) {
-          if (gx < TRAY_PADDING || gy < TRAY_PADDING) continue;
+      ctx.fillStyle = 'rgba(110, 100, 89, 0.24)';
+      for (let gx = TRAY_PADDING + GRID_STEP / 2; gx <= LOGICAL_WIDTH - TRAY_PADDING; gx += GRID_STEP) {
+        for (let gy = TRAY_PADDING + GRID_STEP / 2; gy <= LOGICAL_HEIGHT - TRAY_PADDING; gy += GRID_STEP) {
           ctx.beginPath();
           ctx.arc(gx, gy, 1.5, 0, Math.PI * 2);
           ctx.fill();
@@ -210,292 +241,293 @@
 
   function drawShadowAndCaustic(marble, light) {
     const spec = MARBLE_TYPES[marble.type] || MARBLE_TYPES.seaglass;
-    const shadowOffset = light.shadowLength * 0.92;
-    const sx = marble.x + light.dirX * shadowOffset;
-    const sy = marble.y + light.dirY * shadowOffset;
+    const dist = MARBLE_RADIUS * 0.9 * light.lengthScale;
+    const sx = marble.x + light.dx * dist;
+    const sy = marble.y + light.dy * dist;
 
     ctx.save();
     ctx.translate(sx, sy);
-    ctx.rotate(light.azRad);
+    ctx.rotate(light.azRad + Math.PI);
+    const stretch = Math.min(2.6, 1 + 0.45 * light.lengthScale);
+    ctx.scale(stretch, 1);
 
-    const rx = MARBLE_RADIUS + light.shadowLength * 0.55;
-    const ry = MARBLE_RADIUS * 0.88;
-    const grad = ctx.createRadialGradient(0, 0, MARBLE_RADIUS * 0.25, 0, 0, rx);
-    grad.addColorStop(0, 'rgba(46, 35, 22, 0.34)');
-    grad.addColorStop(0.55, 'rgba(46, 35, 22, 0.16)');
-    grad.addColorStop(1, 'rgba(46, 35, 22, 0)');
-
-    ctx.fillStyle = grad;
+    const shadowGrad = ctx.createRadialGradient(0, 0, MARBLE_RADIUS * 0.2, 0, 0, MARBLE_RADIUS * 1.15);
+    shadowGrad.addColorStop(0, 'rgba(44, 34, 24, 0.30)');
+    shadowGrad.addColorStop(0.6, 'rgba(44, 34, 24, 0.14)');
+    shadowGrad.addColorStop(1, 'rgba(44, 34, 24, 0)');
+    ctx.fillStyle = shadowGrad;
     ctx.beginPath();
-    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.arc(0, 0, MARBLE_RADIUS * 1.15, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // Contact shadow right under the sphere
-    const contactGrad = ctx.createRadialGradient(marble.x, marble.y + 2, 2, marble.x, marble.y + 2, MARBLE_RADIUS * 1.05);
-    contactGrad.addColorStop(0, 'rgba(38, 28, 16, 0.42)');
-    contactGrad.addColorStop(1, 'rgba(38, 28, 16, 0)');
-    ctx.fillStyle = contactGrad;
-    ctx.beginPath();
-    ctx.arc(marble.x, marble.y + 2, MARBLE_RADIUS * 1.05, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Caustic focal spot refracted through the glass
-    const causticDist = light.shadowLength * 1.08 + MARBLE_RADIUS * 0.2;
-    const cx = marble.x + light.dirX * causticDist;
-    const cy = marble.y + light.dirY * causticDist;
+    const causticDist = dist * 1.28;
+    const cx = marble.x + light.dx * causticDist;
+    const cy = marble.y + light.dy * causticDist;
 
     ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.translate(cx, cy);
-    ctx.rotate(light.azRad);
-
-    const crx = MARBLE_RADIUS * 0.72 + light.shadowLength * 0.18;
-    const cry = MARBLE_RADIUS * 0.46;
-    const cGrad = ctx.createRadialGradient(0, 0, 1, 0, 0, crx);
+    ctx.globalCompositeOperation = 'screen';
+    const cGrad = ctx.createRadialGradient(cx, cy, 1, cx, cy, MARBLE_RADIUS * 0.95);
     cGrad.addColorStop(0, spec.causticCore);
-    cGrad.addColorStop(0.45, spec.caustic);
+    cGrad.addColorStop(0.42, spec.caustic);
     cGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-
     ctx.fillStyle = cGrad;
     ctx.beginPath();
-    ctx.ellipse(0, 0, crx, cry, 0, 0, Math.PI * 2);
+    ctx.arc(cx, cy, MARBLE_RADIUS * 0.95, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
   }
 
-  function drawMarble(marble, light, isHovered) {
+  function drawMarble(marble, index, light) {
     const spec = MARBLE_TYPES[marble.type] || MARBLE_TYPES.seaglass;
     const { x, y } = marble;
-    const r = MARBLE_RADIUS;
-
-    // Light-facing offset for internal volume
-    const lx = -light.dirX * (r * 0.36);
-    const ly = -light.dirY * (r * 0.36);
+    const hx = x - light.dx * (MARBLE_RADIUS * 0.36);
+    const hy = y - light.dy * (MARBLE_RADIUS * 0.36);
 
     ctx.save();
     ctx.globalAlpha = spec.opacity;
 
-    const bodyGrad = ctx.createRadialGradient(x + lx, y + ly, r * 0.12, x, y, r);
+    const bodyGrad = ctx.createRadialGradient(hx, hy, MARBLE_RADIUS * 0.12, x, y, MARBLE_RADIUS);
     bodyGrad.addColorStop(0, spec.core);
-    bodyGrad.addColorStop(0.58, spec.mid);
+    bodyGrad.addColorStop(0.62, spec.mid);
     bodyGrad.addColorStop(1, spec.deep);
 
     ctx.fillStyle = bodyGrad;
     ctx.beginPath();
-    ctx.arc(x, y, r, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-
-    // Subtle internal bounce rim on the shadow side
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(x, y, r - 1, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 250, 240, 0.22)';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.restore();
-
-    // Crisp specular highlight
-    const hx = x - light.dirX * (r * 0.42);
-    const hy = y - light.dirY * (r * 0.42);
-    const specGrad = ctx.createRadialGradient(hx, hy, 0.5, hx, hy, r * 0.38);
-    specGrad.addColorStop(0, 'rgba(255, 255, 255, 0.92)');
-    specGrad.addColorStop(0.5, 'rgba(255, 255, 255, 0.35)');
-    specGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-
-    ctx.fillStyle = specGrad;
-    ctx.beginPath();
-    ctx.arc(hx, hy, r * 0.38, 0, Math.PI * 2);
+    ctx.arc(x, y, MARBLE_RADIUS, 0, Math.PI * 2);
     ctx.fill();
 
-    if (isHovered) {
-      ctx.strokeStyle = 'rgba(94, 116, 100, 0.65)';
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
+    ctx.beginPath();
+    ctx.arc(hx, hy, MARBLE_RADIUS * 0.22, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (index === state.hoverIndex || index === state.dragIndex) {
+      ctx.strokeStyle = 'rgba(44, 38, 32, 0.45)';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(x, y, r + 3, 0, Math.PI * 2);
+      ctx.arc(x, y, MARBLE_RADIUS + 3, 0, Math.PI * 2);
       ctx.stroke();
     }
+
+    ctx.restore();
   }
 
   function render() {
     const light = getLightVector();
     drawTrayBackground();
-
-    for (let i = 0; i < state.marbles.length; i++) {
-      drawShadowAndCaustic(state.marbles[i], light);
-    }
-
-    for (let i = 0; i < state.marbles.length; i++) {
-      drawMarble(state.marbles[i], light, i === state.hoverIndex);
-    }
+    state.marbles.forEach((m) => drawShadowAndCaustic(m, light));
+    state.marbles.forEach((m, i) => drawMarble(m, i, light));
   }
 
-  function updateReadouts() {
-    const count = state.marbles.length;
-    if (marbleCountEl) {
-      marbleCountEl.textContent = `${count} ${count === 1 ? 'marble' : 'marbles'}`;
-    }
-    if (azimuthValueEl) {
-      azimuthValueEl.textContent = `${state.azimuth}°`;
-    }
-    if (elevationValueEl) {
-      elevationValueEl.textContent = `${state.elevation}°`;
-    }
-    if (lightReadoutEl) {
-      lightReadoutEl.textContent = `${state.azimuth}° · ${state.elevation}°`;
-    }
+  function getCanvasPoint(event) {
+    const rect = canvas.getBoundingClientRect();
+    const scaleX = LOGICAL_WIDTH / rect.width;
+    const scaleY = LOGICAL_HEIGHT / rect.height;
+    return {
+      x: (event.clientX - rect.left) * scaleX,
+      y: (event.clientY - rect.top) * scaleY
+    };
   }
 
-  function addMarble(x, y) {
-    const target = state.placementMode === 'grid' ? snapToGrid(x, y) : clampToTray(x, y);
-    const resolved = resolveCollisions(target.x, target.y);
-    state.marbles.push({
-      x: resolved.x,
-      y: resolved.y,
-      type: state.selectedType
-    });
-    updateReadouts();
+  function findMarbleAt(x, y) {
+    for (let i = state.marbles.length - 1; i >= 0; i -= 1) {
+      const m = state.marbles[i];
+      const dx = x - m.x;
+      const dy = y - m.y;
+      if (dx * dx + dy * dy <= (MARBLE_RADIUS + 3) * (MARBLE_RADIUS + 3)) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  function setSelectedType(type) {
+    if (!MARBLE_TYPES[type]) return;
+    state.selectedType = type;
+    updateUI();
+    saveState();
+  }
+
+  function setPlacementMode(mode) {
+    if (mode !== 'freeform' && mode !== 'grid') return;
+    state.placementMode = mode;
+    updateUI();
     render();
+    saveState();
   }
 
-  function removeMarble(index) {
-    if (index < 0 || index >= state.marbles.length) return;
-    state.marbles.splice(index, 1);
-    if (state.hoverIndex === index) state.hoverIndex = -1;
-    updateReadouts();
+  function clearTray() {
+    state.marbles = [];
+    state.hoverIndex = -1;
+    state.dragIndex = -1;
+    updateUI();
     render();
+    saveState();
   }
 
-  function bindEvents() {
-    canvas.addEventListener('pointerdown', (evt) => {
-      const pt = getCanvasPoint(evt);
-      const hit = findMarbleAt(pt.x, pt.y);
+  canvas.addEventListener('pointerdown', (event) => {
+    const pt = getCanvasPoint(event);
+    const hitIndex = findMarbleAt(pt.x, pt.y);
 
-      if (evt.button === 2 || (evt.shiftKey && hit !== -1)) {
-        if (hit !== -1) removeMarble(hit);
-        return;
-      }
-
-      if (hit !== -1) {
-        state.dragIndex = hit;
-        state.dragOffsetX = state.marbles[hit].x - pt.x;
-        state.dragOffsetY = state.marbles[hit].y - pt.y;
-        state.hasDragged = false;
-        canvas.setPointerCapture(evt.pointerId);
-      } else {
-        addMarble(pt.x, pt.y);
-      }
-    });
-
-    canvas.addEventListener('pointermove', (evt) => {
-      const pt = getCanvasPoint(evt);
-
-      if (state.dragIndex !== -1) {
-        state.hasDragged = true;
-        let nx = pt.x + state.dragOffsetX;
-        let ny = pt.y + state.dragOffsetY;
-        if (state.placementMode === 'grid') {
-          const snapped = snapToGrid(nx, ny);
-          nx = snapped.x;
-          ny = snapped.y;
-        }
-        const resolved = resolveCollisions(nx, ny, state.dragIndex);
-        state.marbles[state.dragIndex].x = resolved.x;
-        state.marbles[state.dragIndex].y = resolved.y;
-        render();
-        return;
-      }
-
-      const hit = findMarbleAt(pt.x, pt.y);
-      if (hit !== state.hoverIndex) {
-        state.hoverIndex = hit;
-        canvas.style.cursor = hit !== -1 ? 'grab' : 'crosshair';
-        render();
-      }
-    });
-
-    canvas.addEventListener('pointerup', (evt) => {
-      if (state.dragIndex !== -1) {
-        state.dragIndex = -1;
-        if (canvas.hasPointerCapture(evt.pointerId)) {
-          canvas.releasePointerCapture(evt.pointerId);
-        }
-      }
-    });
-
-    canvas.addEventListener('contextmenu', (evt) => {
-      evt.preventDefault();
-    });
-
-    canvas.addEventListener('dblclick', (evt) => {
-      const pt = getCanvasPoint(evt);
-      const hit = findMarbleAt(pt.x, pt.y);
-      if (hit !== -1) {
-        removeMarble(hit);
-      }
-    });
-
-    swatchButtons.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const type = btn.dataset.marble;
-        if (!type || !MARBLE_TYPES[type]) return;
-        state.selectedType = type;
-        swatchButtons.forEach((b) => {
-          const active = b === btn;
-          b.classList.toggle('is-selected', active);
-          b.setAttribute('aria-pressed', active ? 'true' : 'false');
-        });
-      });
-    });
-
-    modeButtons.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const mode = btn.dataset.mode || (btn.textContent.toLowerCase().includes('grid') ? 'grid' : 'freeform');
-        state.placementMode = mode;
-        modeButtons.forEach((b) => {
-          const active = b === btn;
-          b.classList.toggle('is-active', active);
-          b.classList.toggle('is-selected', active);
-          b.setAttribute('aria-pressed', active ? 'true' : 'false');
-        });
-        render();
-      });
-    });
-
-    if (azimuthInput) {
-      azimuthInput.addEventListener('input', () => {
-        state.azimuth = Number(azimuthInput.value);
-        updateReadouts();
-        render();
-      });
-    }
-
-    if (elevationInput) {
-      elevationInput.addEventListener('input', () => {
-        state.elevation = Number(elevationInput.value);
-        updateReadouts();
-        render();
-      });
-    }
-
-    const clearBtn = document.getElementById('clear-tray') || document.querySelector('[data-action="clear"]');
-    if (clearBtn) {
-      clearBtn.addEventListener('click', () => {
-        state.marbles = [];
+    if (event.button === 2 || event.shiftKey) {
+      if (hitIndex !== -1) {
+        state.marbles.splice(hitIndex, 1);
         state.hoverIndex = -1;
-        updateReadouts();
+        updateUI();
         render();
-      });
+        saveState();
+      }
+      return;
     }
-  }
 
-  function init() {
-    setupCanvasResolution();
-    bindEvents();
-    updateReadouts();
+    if (hitIndex !== -1) {
+      state.dragIndex = hitIndex;
+      state.dragOffsetX = pt.x - state.marbles[hitIndex].x;
+      state.dragOffsetY = pt.y - state.marbles[hitIndex].y;
+      state.hasDragged = false;
+      canvas.setPointerCapture(event.pointerId);
+      return;
+    }
+
+    const pos = snapPosition(pt.x, pt.y);
+    state.marbles.push({ x: pos.x, y: pos.y, type: state.selectedType });
+    updateUI();
     render();
+    saveState();
+  });
+
+  canvas.addEventListener('pointermove', (event) => {
+    const pt = getCanvasPoint(event);
+    if (state.dragIndex !== -1) {
+      const pos = snapPosition(pt.x - state.dragOffsetX, pt.y - state.dragOffsetY);
+      state.marbles[state.dragIndex].x = pos.x;
+      state.marbles[state.dragIndex].y = pos.y;
+      state.hasDragged = true;
+      render();
+      return;
+    }
+
+    const hitIndex = findMarbleAt(pt.x, pt.y);
+    if (hitIndex !== state.hoverIndex) {
+      state.hoverIndex = hitIndex;
+      canvas.style.cursor = hitIndex !== -1 ? 'grab' : 'crosshair';
+      render();
+    }
+  });
+
+  canvas.addEventListener('pointerup', () => {
+    if (state.dragIndex !== -1) {
+      state.dragIndex = -1;
+      if (state.hasDragged) {
+        saveState();
+      }
+      render();
+    }
+  });
+
+  canvas.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+  });
+
+  swatchButtons.forEach((btn) => {
+    btn.addEventListener('click', () => setSelectedType(btn.dataset.marble));
+  });
+
+  modeButtons.forEach((btn) => {
+    btn.addEventListener('click', () => setPlacementMode(btn.dataset.mode));
+  });
+
+  if (azimuthInput) {
+    azimuthInput.addEventListener('input', () => {
+      state.azimuth = Number(azimuthInput.value);
+      updateUI();
+      render();
+      saveState();
+    });
   }
 
-  init();
+  if (elevationInput) {
+    elevationInput.addEventListener('input', () => {
+      state.elevation = Number(elevationInput.value);
+      updateUI();
+      render();
+      saveState();
+    });
+  }
+
+  if (clearButton) {
+    clearButton.addEventListener('click', clearTray);
+  }
+
+  window.addEventListener('keydown', (event) => {
+    const tag = event.target && event.target.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') {
+      return;
+    }
+
+    if (event.key >= '1' && event.key <= '6') {
+      const type = MARBLE_ORDER[Number(event.key) - 1];
+      if (type) setSelectedType(type);
+      return;
+    }
+
+    const lower = event.key.toLowerCase();
+    if (lower === 'g') {
+      setPlacementMode(state.placementMode === 'grid' ? 'freeform' : 'grid');
+    } else if (lower === 'c') {
+      clearTray();
+    } else if (lower === 'r') {
+      state.azimuth = 135;
+      state.elevation = 35;
+      updateUI();
+      render();
+      saveState();
+    } else if (event.key === 'Backspace' || event.key === 'Delete') {
+      if (state.hoverIndex !== -1) {
+        state.marbles.splice(state.hoverIndex, 1);
+        state.hoverIndex = -1;
+      } else if (state.marbles.length > 0) {
+        state.marbles.pop();
+      }
+      updateUI();
+      render();
+      saveState();
+    } else if (event.key === 'ArrowLeft') {
+      event.preventDefault();
+      state.azimuth = (state.azimuth - 5 + 360) % 360;
+      updateUI();
+      render();
+      saveState();
+    } else if (event.key === 'ArrowRight') {
+      event.preventDefault();
+      state.azimuth = (state.azimuth + 5) % 360;
+      updateUI();
+      render();
+      saveState();
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      state.elevation = Math.min(80, state.elevation + 3);
+      updateUI();
+      render();
+      saveState();
+    } else if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      state.elevation = Math.max(10, state.elevation - 3);
+      updateUI();
+      render();
+      saveState();
+    }
+  });
+
+  window.addEventListener('resize', () => {
+    setupCanvasResolution();
+    render();
+  });
+
+  setupCanvasResolution();
+  loadState();
+  updateUI();
+  render();
 })();
