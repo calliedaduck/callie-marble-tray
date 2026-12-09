@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Marble Tray &amp; Light Study</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="desk">
+    <header class="study-header">
+      <div class="title-block">
+        <h1>Marble Tray &amp; Light Study</h1>
+        <p class="subtitle">Arrange glass marbles and watch morning light cast small caustics across the tray.</p>
+      </div>
+      <div class="status-readout" aria-live="polite">
+        <span id="marble-count">0 marbles</span>
+        <span class="divider" aria-hidden="true">/</span>
+        <span id="light-readout">135&deg; &middot; 35&deg;</span>
+      </div>
+    </header>
+
+    <section class="workspace" aria-label="Marble tray and light controls">
+      <div class="tray-frame">
+        <div class="tray-bed">
+          <canvas id="tray-canvas" width="720" height="480" aria-label="Interactive wooden marble tray">
+            Your browser does not support the HTML5 canvas element.
+          </canvas>
+        </div>
+      </div>
+
+      <aside class="controls-panel" aria-label="Tray and light settings">
+        <div class="control-group">
+          <h2 class="control-heading">Marble Palette</h2>
+          <div class="marble-palette" role="radiogroup" aria-label="Select marble glass type">
+            <button type="button" class="swatch is-selected" data-marble="seaglass" aria-pressed="true" title="Sea Glass">
+              <span class="swatch-orb orb-seaglass" aria-hidden="true"></span>
+              <span class="swatch-label">Sea Glass</span>
+            </button>
+            <button type="button" class="swatch" data-marble="amber" aria-pressed="false" title="Amber">
+              <span class="swatch-orb orb-amber" aria-hidden="true"></span>
+              <span class="swatch-label">Amber</span>
+            </button>
+            <button type="button" class="swatch" data-marble="cobalt" aria-pressed="false" title="Cobalt">
+              <span class="swatch-orb orb-cobalt" aria-hidden="true"></span>
+              <span class="swatch-label">Cobalt</span>
+            </button>
+            <button type="button" class="swatch" data-marble="milk" aria-pressed="false" title="Milk Glass">
+              <span class="swatch-orb orb-milk" aria-hidden="true"></span>
+              <span class="swatch-label">Milk</span>
+            </button>
+            <button type="button" class="swatch" data-marble="moss" aria-pressed="false" title="Moss">
+              <span class="swatch-orb orb-moss" aria-hidden="true"></span>
+              <span class="swatch-label">Moss</span>
+            </button>
+            <button type="button" class="swatch" data-marble="smoke" aria-pressed="false" title="Smoked Quartz">
+              <span class="swatch-orb orb-smoke" aria-hidden="true"></span>
+              <span class="swatch-label">Smoke</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="control-group">
+          <h2 class="control-heading">Morning Light</h2>
+          <label class="slider-row" for="light-azimuth">
+            <span class="slider-label">
+              <span>Angle</span>
+              <output id="azimuth-value" for="light-azimuth">135&deg;</output>
+            </span>
+            <input id="light-azimuth" type="range" min="0" max="360" value="135" step="1">
+          </label>
+
+          <label class="slider-row" for="light-elevation">
+            <span class="slider-label">
+              <span>Elevation</span>
+              <output id="elevation-value" for="light-elevation">35&deg;</output>
+            </span>
+            <input id="light-elevation" type="range" min="15" max="75" value="35" step="1">
+          </label>
+        </div>
+
+        <div class="control-group">
+          <h2 class="control-heading">Placement</h2>
+          <div class="mode-toggle" role="group" aria-label="Placement mode">
+            <button type="button" id="mode-freeform" class="mode-btn is-active" aria-pressed="true">Freeform</button>
+            <button type="button" id="mode-grid" class="mode-btn" aria-pressed="false">Gentle Grid</button>
+          </div>
+        </div>
+
+        <div class="control-group actions-group">
+          <button type="button" id="clear-tray" class="action-btn">Clear Tray</button>
+        </div>
+      </aside>
+    </section>
+  </main>
+</body>
+</html>
